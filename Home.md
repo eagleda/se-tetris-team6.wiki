@@ -33,6 +33,15 @@
 - 상태: 구현됨/검증됨 항목은 팀에서 체크
   - 구현: [ ] 테스트: [ ] 문서화: [ ]
 
+### 해결 접근(요약)
+
+
+- 게임 루프: `GameModel` + `GameplayEngine`로 스폰/이동/회전/하드드랍/락/라인클리어 흐름 관리
+- 입력 처리: `GameController` 전역 키 디스패처로 모델에 위임, 키 반복 딜레이로 자연스러운 조작
+- 점수/저장: `ScoreEngine` 계산 → `ScoreRepository` 저장 → `LeaderboardRepository` 조회/하이라이트
+- UI 구성: `TetrisFrame` 패널 구조(Main/Single/Multi/Network)와 `UiBridge`로 안전한 repaint 연동
+- 테스트: 기본 로직 단위 테스트 + 스코어보드 렌더 확인, 라인 커버리지 목표 반영
+
 ---
 
 ## 요구사항 2 (Req2) — 아이템 모드 개발
@@ -116,6 +125,16 @@
   - 연결 대기 중에는 메인 화면 유지, 실제 GAME_START 시 게임 화면 전환
   - 싱글로 복귀 시 키 입력 정상화(네트워크 참조 해제)
 - 비기능 요구: 안정성 로그, 오류 처리, Ping 표시/측정(네트워크 상태 오버레이)
+
+### 해결 접근(요약)
+
+
+- 화면 초기화: `GameModel.clearDisplayData()`로 보드/다음블럭/공격큐/스코어/타이머/버프를 일괄 리셋
+- 종료 동기화: 서버/클라이언트 모두 `GAME_END` 수신 시 2초 지연 후 양측 클리어 및 결과 오버레이 표시
+- 연결 대기 UX: 클라이언트는 연결 후에도 메인 화면 유지, `GAME_START` 수신 시에만 게임 화면 전환
+- 중도 이탈 처리: `cleanupNetworkSession()`에서 본인 패배/상대 승리 `GAME_END` 송신 후 `DISCONNECT`
+- 키입력 정상화: 싱글 복귀 시 `GameController.cleanupNetworkSession()`로 네트워크 참조 해제
+- 네트워크 상태: 오버레이 + ping 측정/표시, 타이머로 주기 업데이트
 
 ---
 
