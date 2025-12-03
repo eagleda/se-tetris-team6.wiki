@@ -1,428 +1,667 @@
-# 요구사항 1 상세 정리 및 해결 접근
+# SE Tetris Team 6 — 프로젝트 위키
 
-요구사항 1은 텍스트 기반 테트리스의 기본 기능과 비기능 요구를 포함합니다. 아래는 세부 항목별로 구현 범위와 해결 접근을 명확히 정의한 것입니다. 팀 내 구현 차이를 허용하되, 인터페이스와 데이터 흐름은 유지합니다.
-
-### 시작 메뉴
-
-- **표시 요소:** 상단 게임명, 하위 메뉴 `게임 시작`, `설정`, `스코어보드`, `게임 종료`.
-- **조작:** 방향키로이동, `Enter`로 선택. 기타 키는 화면 하단에 힌트로 표기.
-- **확장성:** 메뉴 항목이 추가되더라도 레이아웃과 이벤트 바인딩이 깨지지 않도록 설계.
-- **해결 접근:**
-  - **레이아웃:** `TetrisFrame`에 레이아웃(`JLayeredPane layeredPane`)을 구성하여 각 패널을 레이아웃에 추가하고, 현재 및 이전에 활성화된 패널 참조 변수를 통해 화면 전환을 구현.
-  - **입력 처리:** `InputState`로 키 이벤트를 이벤트 큐로 전달, 메뉴 포커스 인덱스 관리로 일관성 유지.
-  - **확장성 확보:** 메뉴 버튼을 생성 후 정의한 메서드를 통해 자동으로 화면에 추가 가능 및 `TertrisFrame` 에서 패널 전환 리스너 추가를 통해 메뉴 확장 가능.
-  - **접근성:** 현재 포커스 항목을 강조 표기하고 사용 가능한 키를 하단 도움말로 상시 표시.
-
-### 기본 테트리스 게임
-
-- **보드:** 20줄 × 10칸의 정수 그리드. 경계 체크 및 충돌 판정 포함.
-- **블럭 생성:** 7종 테트로미노가 무작위 등장. 다음 블럭 프리뷰 제공.
-- **행 삭제:** 한 행이 가득 찰 경우 즉시 삭제하고 상단을 당김.
-- **해결 접근:**
-  - **엔진 계층화:** `GameplayEngine`(틱/중력/충돌), `Board`(그리드/라인체크), `BlockGenerator`(난수/분포), `ScoreEngine`(점수/배속)로 역할 분리.
-  - **틱 루프:** Swing `Timer` 또는 독립 스레드로 `tick()` 호출, 중력에 따라 현재 블럭을 이동. UI 업데이트는 `UiBridge`를 통해 비동기 반영.
-  - **충돌/고정:** 이동/회전 시 보드 경계 및 기존 블럭과 충돌 검사. 바닥 또는 충돌 시 블럭을 고정하고 라인 삭제 처리.
-  - **프리뷰:** `nextQueue` 유지, 블럭 생성 시 큐에서 팝하고 새 블럭을 큐에 푸시.
-
-### 화면 구성
-
-- **구성 요소:** 보드, 다음 블럭 프리뷰, 실시간 점수.
-- **보드 크기:** 블럭 1칸 기준 20줄 × 10칸.
-- **해결 접근:**
-  - **렌더링:** 텍스트 기반 렌더러(`AsciiRenderer`)로 각 셀을 문자/색상 코드로 표현. 색맹 모드 연동을 고려하여 심볼/무늬도 병행.
-  - **분할 레이아웃:** 좌측 보드, 우측 상단 프리뷰, 우측 하단 점수로 고정 그리드 레이아웃 구성.
-  - **갱신 빈도:** `UiBridge.refreshBoard()`로 프레임 드롭 방지를 위해 더티-영역 업데이트 또는 배치 갱신.
-
-### 게임 조작
-
-- **중력:** 아무 입력이 없어도 1초에 1칸씩 하강. 진행에 따라 속도 증가.
-- **키 조작:** 좌/우/하 이동, 시계 방향 90도 회전, 즉시 낙하(하드 드롭), 일시중지/재개, 게임 내 종료.
-- **입력 신뢰성:** 반복 입력이 누락되지 않고 즉시 반응.
-- **해결 접근:**
-  - **입력 디바운스:** 키 다운 시 즉시 처리, 키 홀드에 대해 `repeat` 간격을 별도 타이머로 처리하여 중복/누락 방지.
-  - **회전 시스템:** SRS(Simple Rotation System) 유사 로직으로 킥 테이블을 적용해 벽/기존 블럭 근처 회전 성공률 향상.
-  - **속도 증가:** 삭제 라인 수 또는 스폰된 블럭 수에 따라 `gravityLevel` 단계적으로 상향. 레벨별 틱 간격 테이블 적용.
-  - **일시중지:** `pause()` 시 틱 루프 정지 및 누적 정지 시간 기록. `resume()` 시 시간 보정.
-  - **종료:** In-game `Exit to Menu`로 안전 종료. OS 강제 종료는 비권장.
-
-### 블럭 종류
-
-- **7종 블럭:** I, O, T, S, Z, J, L.
-- **등확률 등장:** 동일 확률 무작위.
-- **색상:** 각 블럭 고유 색상. 유사형/좌우 반전 구분 가독성 강화.
-- **해결 접근:**
-  - **데이터 정의:** 각 블럭을 원점 기준 회전 상태 배열로 정의. 렌더링 색상/무늬 메타 포함.
-  - **난수 분포:** 단순 등확률 또는 RWS(Random With Shuffle)로 7-백 시스템을 구현하여 편향 완화.
-  - **가독성:** 비슷한 모양은 대비 색상 또는 무늬(기호 패턴)로 차별화.
-
-### 색맹 모드
-
-- **목표:** 적록 및 청황 색각 이상자도 블럭 구분이 용이.
-- **해결 접근:**
-  - **팔레트 전환:** 설정에서 색맹 모드 토글 시 팔레트를 색각 안전 색상으로 교체.
-  - **심볼 렌더:** 색상 외에 각 블럭에 고유 문양/문자 심볼을 부여해 정보 중복.
-  - **참고 가이드:** 제시된 접근성 자료 기반 팔레트 선정. 색 대비(명도 차) 준수.
-
-### 점수 계산
-
-- **기본 점수:** 블럭이 1칸 떨어질 때마다 1점(자동/수동 모두).
-- **가속 보너스:** 초기보다 빨라진 경우 추가 점수.
-- **직접 제시되지 않은 방식:** 최소 1개 이상 추가.
-- **해결 접근:**
-  - **스코어 엔진:** `ScoreEngine`에서 하강, 라인 클리어, 하드 드롭, 콤보, 가속 보너스, 페널티 등을 규칙 테이블로 관리.
-  - **가속 검출:** `gravityLevel`이 0보다 크면 가속 보너스 적용.
-  - **추가 방식 예:** 콤보(연속 라인 삭제), 소프트 드롭 누적 점수, 퍼펙트 클리어 보너스 등의 중 택1 이상 구현.
-  - **표시:** 점수 변경 이벤트를 UI에 즉시 반영.
-
-### 설정 화면
-
-- **기능:** 화면 크기(3단계 이상), 키 바인딩, 스코어보드 초기화, 색맹 모드 토글, 기본값 복원, 설정 영속화.
-- **해결 접근:**
-  - **설정 모델:** `Settings` 객체에 해상도 스케일, 키 매핑, 색맹 모드, 초기화 플래그 등 보관.
-  - **영속화:** `settings.json` 또는 Java `Preferences`로 저장/로드. 앱 시작 시 자동 로드.
-  - **키 설정:** 키 매핑 화면에서 입력 캡처 후 충돌 검사 및 저장.
-  - **크기 조절:** 스케일 팩터로 보드/폰트/패널 크기 일괄 확대/축소.
-  - **초기화:** 스코어보드 초기화 버튼은 사용자 확인 후 수행.
-
-### 게임 종료
-
-- **종료 조건:** 더 이상 블럭을 쌓을 수 없으면 게임 종료.
-- **스코어보드 표시:** 현재 점수가 랭크 인입이면 이름 입력 후 저장, 저장된 항목 강조.
-- **해결 접근:**
-  - **게임오버 판정:** 스폰 시 충돌 또는 보드 상단 점유 시 종료.
-  - **GameOver 흐름:** `GameOverController`에서 입력 처리, 저장 여부 판단, 하이라이트 렌더링 후 메뉴로 복귀.
-  - **세션 정리:** 단일/네트워크 공통으로 `cleanupNetworkSessionPublic()` 등 종료 훅 호출하여 리소스 정리.
-
-### 스코어 보드
-
-- **정렬:** 점수 내림차순, 최소 Top 10 이상 표시.
-- **영속성:** 프로그램 종료 후에도 기록 유지(설정에서 초기화 전까지).
-- **해결 접근:**
-  - **저장소:** 로컬 파일(`scores.json`) 또는 `Preferences`. 저장/로드 API 통일.
-  - **중복 처리:** 동일 이름 처리 규칙 정의(최신 점수 우선 등).
-  - **UI:** 신규 기록 시 강조 표시. 페이지네이션 또는 스크롤 지원.
-
-### 게임 실행 환경
-
-- **대상 OS:** Windows 10 또는 macOS 10.14+ 중 하나 이상.
-- **하드웨어:** 1.2GHz+, 1GB RAM, 500MB 여유 공간.
-- **성능:** 위 사양에서 원활한 플레이 성능.
-- **해결 접근:**
-  - **빌드:** Gradle로 독립 실행형 패키지 생성. Windows 우선 타깃이면 `.exe` 또는 `.bat` 래퍼 포함.
-  - **자원 최적화:** 렌더링/틱 루프의 오버헤드 최소화, 타이머 사용, 불필요한 객체 생성 억제.
-  - **JRE 포함 옵션:** 필요 시 JRE 동봉하여 `JAVA_HOME` 비설정 환경에서도 실행.
-
-### 프로젝트 관리
-
-- **VCS:** Git으로 코드 관리.
-- **이슈/작업:** 이슈 트래킹과 해결 내역 기록.
-- **분담:** 팀원별 업무 분배 기록.
-- **해결 접근:**
-  - **브랜치 전략:** `main`/기능 브랜치/PR 리뷰. 태그로 릴리스 버전 명시.
-  - **문서화:** `Project-Wiki.md`에 요구/설계/테스트/배포 내역 지속 갱신.
-  - **자동화:** CI로 빌드/테스트 실행. 보고서(커버리지/테스트) 아카이브.
-
-### 코드 검증(테스트)
-
-- **라인 커버리지:** 직접 작성 코드 60% 이상.
-- **비기능 검증:** 최소 1개 이상의 비기능 테스트.
-- **해결 접근:**
-  - **단위 테스트:** JUnit5로 `Board`, `GameplayEngine`, `BlockGenerator`, `ScoreEngine` 핵심 로직 테스트.
-  - **커버리지:** JaCoCo 리포트로 라인/브랜치 커버리지 관리. 임계치 미달 시 CI 실패.
-  - **비기능 테스트 예:** 성능(틱 주기 유지), 설정 영속성 로드/저장 검증, 배포 패키지 실행 확인.
-
-### 실행 및 배포
-
-- **목표:** 아이콘 포함 실행 파일로 더블클릭 실행, 추가 명령/설정 없이 동작.
-- **해결 접근:**
-  - **패키징:** Gradle `application` 플러그인 + `jpackage` 또는 `launch4j`로 Windows 실행 파일 생성.
-  - **아이콘/메타:** 실행 파일 아이콘, 버전/메타데이터 포함.
-  - **JAVA_HOME:** 환경 변수 사용 가능. 미설정 PC 지원이 필요하면 JRE 포함 빌드.
-  - **배포 절차:** 릴리스 태그 시 CI가 패키지 산출물 업로드.
-
-### 주의 사항 및 해석 지침
-
-- **요구 해석:** 기능/비기능 혼재 가능. 팀에서 추가 분석 및 e-class 문의 권장.
-- **암시 요구:** 명시되지 않았으나 요구 충족에 필요한 사항도 충족 대상.
-- **적용:** 강의 내용 기반 베스트 프랙티스 적용.
-
-## SE Tetris Team 6 — 프로젝트 위키 요약
-
-본 문서는 GitHub Wiki 게시를 위한 종합 정리입니다. 요구사항 1, 2, 3 순서에 맞춰 내용을 정리하고, 구현/테스트/관리 정책을 포함합니다. 현재 알 수 없는 값은 비워두었으며, 팀에서 후속 업데이트 바랍니다.
+본 문서는 SE Tetris Team 6 프로젝트의 전체 구조, 게임 설명, 플레이 기능을 안내합니다.
 
 ---
 
 ## 프로젝트 개요
-- 프로젝트명: SE Tetris Team 6
-- 주요 모드: 일반(Standard), 아이템(Item), 시간 제한(Time Limit)
-- 멀티플레이: 로컬 2P, 온라인 1v1 (클라이언트/서버)
-- 지원 플랫폼: Windows (Java/Gradle)
-- 빌드/실행: `gradlew.bat build`; 실행 진입점: `app/src/main/java/tetris/App.java`
 
-## 시스템 구조 개요
-- 핵심 도메인: `GameModel`, `GameplayEngine`, `Board`, `ScoreEngine`, `BlockGenerator`
-- UI: `TetrisFrame` + 여러 패널 (`MainPanel`, `SingleGameLayout`, `MultiGameLayout`, `NetworkMultiGameLayout` 등)
-- 네트워크: `GameServer`, `GameClient`, `NetworkMultiPlayerController`, `NetworkMultiplayerSession`
-- 스코어/리더보드: `ScoreRepository`, `LeaderboardRepository`
+**SE Tetris Team 6**은 Java/Swing 기반의 테트리스 게임으로, 싱글 플레이와 멀티플레이를 모두 지원합니다.
+
+- **프로젝트명**: SE Tetris Team 6
+- **지원 플랫폼**: Windows 10 이상, macOS 10.14 이상
+- **개발 환경**: Java 1.8+, Gradle 빌드 시스템
+- **실행 방법**: `gradlew.bat run` (Windows) 또는 실행 파일 더블클릭
 
 ---
 
-## 요구사항 1 (Req1) 요약
-- [첨부: TeamProject_Req1.pdf]에 기반한 1차 요구사항 총정리
-- 핵심: 기본 테트리스 게임 구현, 점수/스코어보드, UI 기본 구성, 키 입력, 애니메이션 최소화 등
-- 기능 요구사항: 
-  - 싱글 플레이 기본 게임 싸이클 (스폰 → 이동/회전/하드드랍 → 라인 클리어 → 다음 블럭 예고)
-  - 점수 부여 규칙(라인 클리어 수, 콤보/보너스 여부는 팀 자율)
-  - 스코어 저장 및 스코어보드 조회
-  - 게임 일시정지/재개
-- 비기능 요구사항:
-  - 기본 테스트 커버리지(Line Coverage) 정책 시작(중간 50%, 기말 70%)
-  - 코드 품질(가독성, 책임 분리, 예외 처리), UI 일관성
-- 상태: 구현됨/검증됨 항목은 팀에서 체크
-  - 구현: [ ] 테스트: [ ] 문서화: [ ]
+## 프로젝트 구조
 
-### 해결 접근(요약)
+### 핵심 아키텍처
 
-
-- 게임 루프: `GameModel` + `GameplayEngine`로 스폰/이동/회전/하드드랍/락/라인클리어 흐름 관리
-- 입력 처리: `GameController` 전역 키 디스패처로 모델에 위임, 키 반복 딜레이로 자연스러운 조작
-- 점수/저장: `ScoreEngine` 계산 → `ScoreRepository` 저장 → `LeaderboardRepository` 조회/하이라이트
-- UI 구성: `TetrisFrame` 패널 구조(Main/Single/Multi/Network)와 `UiBridge`로 안전한 repaint 연동
-- 테스트: 기본 로직 단위 테스트 + 스코어보드 렌더 확인, 라인 커버리지 목표 반영
-
----
-
-## 요구사항 2 (Req2) — 아이템 모드 개발
-
-### 목표
-- 게임에 아이템 모드 추가 + 일반 모드 일부 수정(난이도)
-- 비기능 요구 충족(품질, 테스트)
-
-### 일반 모드 변경사항(난이도)
-- 난이도 선택: `easy`, `normal`, `hard`
-- I형 블럭 가중치 변경:
-  - `easy`: I형이 20% 더 자주 (예: 타 블럭 가중치 10, I형 12)
-  - `hard`: I형이 20% 덜 자주 (예: 타 블럭 10, I형 8)
-- 중력(라인 클리어에 따른 낙하속도 증가) 변화:
-  - `easy`: 증가량 20% 감소
-  - `hard`: 증가량 20% 증가
-- 추가 규칙/점수: 팀 자율 (스코어보드에 난이도 구분 필수)
-- 라인 삭제 애니메이션: 흰색 반짝임 등 (시각적으로 분명하게)
-
-### 해결 접근(요약 — 난이도/일반 모드)
-
-- 난이도 저장/적용: `SettingPanel` → `GameController.applyDifficulty()` → `GameModel` 파라미터 반영
-- I형 가중치: `BlockGenerator`에 난이도별 weight 테이블(easy: +20%, hard: -20%) 적용
-- 중력 증가: `ScoreEngine`/`GameplayEngine`의 라인 클리어 후 tick 증가량을 난이도 배율로 조정
-- 스코어보드 구분: `LeaderboardEntry(mode, difficulty)` 저장, 렌더 시 난이도 뱃지/라벨 표시
-- 라인 삭제 애니메이션: `UiBridge.refreshBoard()` 경로에서 삭제 예정 라인에 하이라이트/페이드 처리
-
-### 확률 기반 블럭 생성 (Roulette Wheel Selection)
-- 구현: `BlockGenerator`에 가중치 기반 선택(RWS) 적용
-- 참고: Wikipedia + Lipowski & Lipowska (2012)
-- 단위 테스트 요구:
-  - 최소 1,000회 이상 샘플링으로 분포 검증
-  - 오차범위 ±5% 충족 (예: B 블럭 확률 40%, 나머지 20% → 1,000회 시 B ≈ 400)
-  - 실제 게임 블럭 선택 코드가 테스트 통과
-
-  ### 해결 접근(요약 — RWS)
-
-  - 선택 알고리즘: 누적 가중치 합 기반 무작위 인덱싱 또는 Lipowski 방식의 stochastic acceptance 구현
-  - 가중치 설정: 각 블럭별 base weight + 난이도 보정(I형만 ±20%)
-  - 성능 고려: 사전 계산된 누적합 배열 사용, 프레임당 한 번만 생성 시 O(log N) 또는 O(1) 선택
-  - 테스트: 1,000~10,000회 샘플로 분포 검증, ±5% 허용치 내 assertion, 실패 시 반복수 증가
-
-### 아이템 모드 추가
-- 시작 메뉴에 아이템 모드 선택 추가
-- 스코어보드: 일반/아이템 점수 구분 표시
-- 아이템 스폰 규칙:
-  - 10줄 삭제할 때마다 “다음 블럭”은 아이템 포함 또는 아이템 자체
-  - 아이템은 구분 가능한 모양/문자 사용(각 아이템은 서로 다른 문자)
-- 필수 아이템 + 팀 확장:
-  - 줄 삭제(Line clear) 아이템: 문자 `L`
-    - 블럭이 고정되면 `L` 위치한 줄을 “가득 차지 않아도” 삭제
-    - I형 예: `OOOL`, `OOLO`, `OLOO`, `LOOO` (무작위 부착)
-    - 점수는 기존 라인 삭제 규칙대로 계산
-  - 무게추(Weight) 아이템: 너비 4칸
-    - 예시 형태: 
-      - OO
-      - OOOO
-    - 떨어지며 하단 블럭을 모두 지움; 고정되면 좌우 이동 불가
-    - 기본적으로 점수 부여 없음(팀 규칙에 따라 부여 가능)
-  - 팀 커스텀 아이템 ≥ 3종: [아이템명/문자/형태/효과 기입]
-    - 아이템 A: []
-    - 아이템 B: []
-    - 아이템 C: []
-
-  ### 해결 접근(요약 — 아이템/스폰 규칙)
-
-  - 스폰 조건: `totalClearedLines % 10 == 0`이면 `nextBlockIsItem = true` 설정
-  - 표현 규칙: 각 아이템에 고유 문자/색상/타일 스킨을 매핑하여 판별 용이
-  - 줄 삭제 아이템(L): 블럭 고정 시 해당 줄을 강제 삭제(보드 충족 여부 무시), 점수는 기존 룰 사용
-  - 무게추(4폭): 낙하시 하단 블럭 제거, 바닥/충돌 후 좌우 입력 무시, 점수 기본 0(옵션화 가능)
-  - 커스텀 아이템: 팩토리/전략 패턴으로 추가 확장, 데이터 주도(문자→동작) 매핑 지원
-
-### 아이템 모드 관련 설계 고려
-- 구조화: 아이템 추가가 용이하도록 설계(확장 포인트, 전략/팩토리 등)
-- 기존 요구사항과의 정합(예: 색맹 모드, 난이도 저장, 실행 환경)
-- 아이템 명세 문서화: 형태/문자/효과 상세(평가 시 참조용)
-
-### 해결 접근(요약 — 설계)
-
-- 분리된 책임: 아이템 로직을 `GameplayEngine`/`ItemManager`(예)로 분리, `GameModel`은 플래그/상태만 유지
-- 확장성: 인터페이스 `ItemEffect`로 행동 통합, 신규 아이템은 구현체 추가만으로 주입 가능
-- 데이터 매핑: 아이템 문자/ID → 효과/스킨 맵핑 테이블로 UI/로직 분리
-- 설정 지속성: 난이도/아이템 설정은 레포지토리/설정파일에 저장하여 재시작 시 반영
-
-### 테스트 전략
-- RWS 분포 테스트(±5%)
-- 아이템 스폰 타이밍(10줄마다) & “다음 블럭” 반영 테스트
-- 줄 삭제 아이템 효과 테스트(L 위치 줄 삭제)
-- 무게추 아이템 동작 테스트(낙하/좌우 이동 제한/하단 블럭 제거)
-- UI 및 스코어보드 난이도/모드 구분 표시 테스트
-
-### 해결 접근(요약 — 테스트)
-
-- RWS: 분포 검증 단위 테스트(샘플 ≥1000, 오차 ≤5%), 통과 실패 시 샘플수 가중
-- 아이템: 10줄 삭제 스폰 타이밍/다음 블럭 아이템 여부 검증, L 아이템 줄 삭제, 무게추 동작 시나리오 테스트
-- UI/스코어보드: 난이도/모드 라벨 렌더 확인, 저장 후 하이라이트 반영 검사
-
-### 상태(체크리스트)
-- 난이도 선택 UI/저장: [ ]
-- RWS 구현/테스트(≥1000회, ±5%): [ ]
-- 10줄마다 아이템 스폰/다음 블럭 반영: [ ]
-- L 아이템 줄 삭제 동작: [ ]
-- 무게추 아이템 동작: [ ]
-- 커스텀 아이템 3종: [ ]
-- 스코어보드 모드/난이도 구분: [ ]
-- 라인 삭제 애니메이션: [ ]
-
----
-
-## 요구사항 3 (Req3) 요약
-- [첨부: TeamProject_Req3.pdf]의 내용 요약
-- 온라인 멀티플레이 UX/신뢰성 개선:
-  - 게임 종료 시 화면 클리어(보드/다음 블럭/공격 큐/스코어/타이머/버프 타이머)
-  - 서버/클라이언트 모두 종료 시 화면 클리어, 대기 중 화면 초기화
-  - 연결 유지 조건 준수(세션/연결은 변경하지 않고 화면 데이터만 초기화)
-  - 메인으로 나갈 때 자동 종료: 나간 본인 패배, 상대 승리 처리(GAME_END 송신, DISCONNECT 처리)
-  - 연결 대기 중에는 메인 화면 유지, 실제 GAME_START 시 게임 화면 전환
-  - 싱글로 복귀 시 키 입력 정상화(네트워크 참조 해제)
-- 비기능 요구: 안정성 로그, 오류 처리, Ping 표시/측정(네트워크 상태 오버레이)
-
-### 해결 접근(요약)
-
-
-- 화면 초기화: `GameModel.clearDisplayData()`로 보드/다음블럭/공격큐/스코어/타이머/버프를 일괄 리셋
-- 종료 동기화: 서버/클라이언트 모두 `GAME_END` 수신 시 2초 지연 후 양측 클리어 및 결과 오버레이 표시
-- 연결 대기 UX: 클라이언트는 연결 후에도 메인 화면 유지, `GAME_START` 수신 시에만 게임 화면 전환
-- 중도 이탈 처리: `cleanupNetworkSession()`에서 본인 패배/상대 승리 `GAME_END` 송신 후 `DISCONNECT`
-- 키입력 정상화: 싱글 복귀 시 `GameController.cleanupNetworkSession()`로 네트워크 참조 해제
-- 네트워크 상태: 오버레이 + ping 측정/표시, 타이머로 주기 업데이트
-
----
-
-## 구현 현황(요약)
-- `GameModel.clearDisplayData()`: 화면 표시 데이터 일괄 초기화(보드/블럭/스코어/타이머/버프 등)
-- 서버/클라이언트 `GAME_END` 처리: 2초 지연 후 양쪽 화면 클리어
-- 클라이언트 연결 직후: 기존 세션 데이터 클리어 후 대기 화면 유지, GAME_START 수신 시 전환
-- 메인 이동 시: `cleanupNetworkSession()`가 GAME_END 송신+DISCONNECT 수행, 본인 패배/상대 승리
-- 싱글 재시작 시: `GameController.cleanupNetworkSession()` 호출로 키 입력 정상화
-- 저장 문제 해결: `GameOverPanel` 리스너 중복 제거, `GameOverController`에 정리 로직 추가
-
----
-
-## 테스트/품질
-- 라인 커버리지 목표: 중간 ≥ 50%, 기말 ≥ 70%
-- 단위/통합 테스트:
-  - 블럭 확률 분포 검증(≥1000회, ±5%)
-  - 아이템 효과/스폰 타이밍 테스트
-  - 네트워크 시나리오: 게임 종료/중도 이탈 처리/대기→시작 전환
-- 코드 품질: 책임 분리, UI 로직 최소화, 모델 중심 상태 클리어, 로그 일관성
-
----
-
-## 빌드/실행 가이드 (Windows PowerShell)
 ```
-# 클린 빌드
-./gradlew.bat clean; ./gradlew.bat build
+app/src/main/java/tetris/
+├── App.java
+├── concurrent/
+│   ├── GameEvent.java
+│   ├── GameEventListener.java
+│   ├── GameThread.java
+│   ├── NetworkManager.java
+│   ├── NetworkStats.java
+│   └── NetworkThread.java
+├── controller/
+│   ├── GameController.java
+│   ├── GameOverController.java
+│   ├── ScoreController.java
+│   └── SettingController.java
+├── data/
+│   ├── leaderboard/
+│   │   ├── InMemoryLeaderboardRepository.java
+│   │   └── PreferencesLeaderboardRepository.java
+│   ├── score/
+│   │   ├── InMemoryScoreRepository.java
+│   │   └── ScoreEntity.java
+│   └── setting/
+│       └── PreferencesSettingRepository.java
+├── domain/
+│   ├── BlockGenerator.java
+│   ├── BlockKind.java
+│   ├── BlockShape.java
+│   ├── Board.java
+│   ├── GameDifficulty.java
+│   ├── GameMode.java
+│   ├── GameModel.java
+│   ├── RandomBlockGenerator.java
+│   ├── ShapeView.java
+│   ├── block/
+│   │   └── BlockLike.java
+│   ├── engine/
+│   │   └── GameplayEngine.java
+│   ├── handler/
+│   │   ├── AbstractGameHandler.java
+│   │   ├── GameHandler.java
+│   │   ├── GameOverHandler.java
+│   │   ├── GamePlayHandler.java
+│   │   ├── MenuHandler.java
+│   │   ├── NameInputHandler.java
+│   │   ├── PausedHandler.java
+│   │   ├── ScoreboardHandler.java
+│   │   └── SettingsHandler.java
+│   ├── item/
+│   │   ├── ItemBehavior.java
+│   │   ├── ItemContext.java
+│   │   ├── ItemContextImpl.java
+│   │   ├── ItemManager.java
+│   │   ├── ItemType.java
+│   │   ├── behavior/
+│   │   │   ├── BombBehavior.java
+│   │   │   ├── DoubleScoreBehavior.java
+│   │   │   ├── LineClearBehavior.java
+│   │   │   ├── TimeSlowBehavior.java
+│   │   │   └── WeightBehavior.java
+│   │   └── model/
+│   │       └── ItemBlockModel.java
+│   ├── leaderboard/
+│   │   ├── LeaderboardEntry.java
+│   │   ├── LeaderboardRepository.java
+│   │   └── LeaderboardResult.java
+│   ├── model/
+│   │   ├── Block.java
+│   │   ├── GameClock.java
+│   │   ├── GameState.java
+│   │   └── InputState.java
+│   ├── score/
+│   │   ├── Score.java
+│   │   ├── ScoreRepository.java
+│   │   └── ScoreRuleEngine.java
+│   └── setting/
+│       ├── Setting.java
+│       ├── SettingRepository.java
+│       └── SettingService.java
+├── infrastructure/
+│   └── GameModelFactory.java
+├── multiplayer/
+│   ├── controller/
+│   │   ├── LocalMultiPlayerController.java
+│   │   └── NetworkMultiPlayerController.java
+│   ├── handler/
+│   │   ├── LocalMultiplayerHandler.java
+│   │   ├── MultiplayerHandler.java
+│   │   ├── NetworkedMultiplayerHandler.java
+│   │   └── NetworkedMultiplayerHandler.java.rej
+│   ├── model/
+│   │   ├── AttackLine.java
+│   │   ├── Cell.java
+│   │   ├── LockedPieceSnapshot.java
+│   │   ├── MultiPlayerGame.java
+│   │   ├── PendingAttackBuffer.java
+│   │   ├── PlayerState.java
+│   │   └── VersusRules.java
+│   └── session/
+│       ├── LocalMultiplayerSession.java
+│       ├── MultiplayerSessionFactory.java
+│       └── NetworkMultiplayerSession.java
+├── network/
+│   ├── GameDataListener.java
+│   ├── GameEventListener.java
+│   ├── INetworkThreadCallback.java
+│   ├── NetworkEventListener.java
+│   ├── NetworkManager.java
+│   ├── NetworkMode.java
+│   ├── client/
+│   │   ├── ClientHandler.java
+│   │   ├── GameClient.java
+│   │   └── GameStateListener.java
+│   ├── protocol/
+│   │   ├── AttackLine.java
+│   │   ├── GameMessage.java
+│   │   ├── GameSnapshot.java
+│   │   ├── InputType.java
+│   │   ├── MessageType.java
+│   │   ├── NetworkProtocol.java
+│   │   └── PlayerInput.java
+│   └── server/
+│       ├── GameServer.java
+│       ├── ServerHandler.java
+│       └── ServerStatus.java
+├── util/
+│   └── KeyMapper.java
+└── view/
+    ├── EmptySpace.java
+    ├── MainPanel.java
+    ├── NetworkStatusOverlay.java
+    ├── PausePanel.java
+    ├── PvPGameRenderer.java
+    ├── ScoreboardPanel.java
+    ├── ScoreView.java
+    ├── SettingPanel.java
+    ├── TetrisFrame.java
+    ├── TetrisFrame.java.rej
+    ├── GameComponent/
+    │   ├── AttackQueuePanel.java
+    │   ├── GameOverPanel.java
+    │   ├── GamePanel.java
+    │   ├── GamePanelImpl.java
+    │   ├── LocalPlayerPanel.java
+    │   ├── MultiGameLayout.java
+    │   ├── NetworkMultiGameLayout.java
+    │   ├── NextBlockPanel.java
+    │   ├── RemotePlayerPanel.java
+    │   ├── ScorePanel.java
+    │   ├── SingleGameLayout.java
+    │   └── TimerPanel.java
+    ├── palette/
+    │   └── ColorPaletteProvider.java
+    └── ScoreboardComponent/
+        ├── ItemModePanel.java
+        └── StandardModePanel.java
+```
 
-# 테스트만 실행
+### 주요 계층별 역할
+
+#### 1. Domain 계층 (핵심 비즈니스 로직)
+- **게임 상태 관리**: GameModel, Board, Block
+- **블록 생성**: BlockGenerator (RWS 알고리즘), RandomBlockGenerator
+- **점수 시스템**: ScoreRuleEngine (하강 +1점, 라인 클리어 100~800점, 비활성 페널티 -10점)
+- **아이템 시스템**: ItemManager + 5가지 ItemBehavior 구현체
+  - LineClearBehavior: 해당 줄 즉시 삭제
+  - WeightBehavior: 즉시 하강 및 하단 블록 제거
+  - DoubleScoreBehavior: 10초간 점수 2배
+  - TimeSlowBehavior: 15초간 낙하 속도 감소
+  - BombBehavior: 3×3 영역 블록 파괴
+- **게임 엔진**: GameplayEngine (틱, 충돌 감지, 라인 클리어, 중력 처리)
+- **상태별 핸들러**: 메뉴, 플레이, 일시정지, 게임오버, 설정, 스코어보드
+
+#### 2. Controller 계층 (흐름 제어)
+- **입력 처리**: 키보드 입력 → 게임 모델 업데이트
+- **게임 흐름**: 화면 전환, 상태 관리 (GameController)
+- **설정 관리**: SettingController (난이도, 키 바인딩, 색맹 모드 적용)
+- **게임오버 처리**: GameOverController (이름 입력, 스코어 저장)
+- **점수 관리**: ScoreController (실시간 점수 업데이트)
+
+#### 3. View 계층 (UI 렌더링)
+- **메인 프레임**: TetrisFrame (화면 전환 관리, 레이어드 패널)
+- **게임 레이아웃**: 
+  - SingleGameLayout: 싱글 플레이 화면
+  - MultiGameLayout: 로컬 멀티플레이 화면 (좌우 분할)
+  - NetworkMultiGameLayout: 네트워크 멀티플레이 화면
+- **게임 컴포넌트**: 
+  - GamePanel: 보드 렌더링
+  - NextBlockPanel: 다음 블록 미리보기
+  - ScorePanel: 실시간 점수 표시
+  - TimerPanel: 게임 시간 표시
+  - AttackQueuePanel: 공격 라인 대기 큐 표시
+  - GameOverPanel: 게임 오버 오버레이
+- **스코어보드**: StandardModePanel, ItemModePanel (모드별 리더보드)
+- **색상 팔레트**: ColorPaletteProvider (일반 모드 / 색맹 모드)
+
+#### 4. Multiplayer 계층 (멀티플레이)
+- **세션 관리**: 
+  - LocalMultiplayerSession: 로컬 2인 게임 세션
+  - NetworkMultiplayerSession: 네트워크 P2P 세션
+  - MultiplayerSessionFactory: 세션 생성 팩토리
+- **게임 동기화**: MultiPlayerGame (양쪽 플레이어 상태 관리)
+- **공격 시스템**: 
+  - AttackLine: 공격 라인 모델
+  - PendingAttackBuffer: 공격 대기 큐 (최대 10줄)
+  - VersusRules: 공격 라인 계산 (2줄→1줄, 3줄→2줄, 4줄→4줄)
+- **플레이어 상태**: PlayerState (개별 플레이어 게임 상태)
+
+#### 5. Network 계층 (네트워크 통신)
+- **서버/클라이언트**: 
+  - GameServer: 호스트 역할, 클라이언트 연결 수락
+  - GameClient: 클라이언트 역할, 서버 연결
+- **프로토콜**: 
+  - MessageType: PLAYER_INPUT, ATTACK_LINES, GAME_START, GAME_END, DISCONNECT, PING, PONG
+  - GameMessage: JSON 직렬화 메시지
+  - PlayerInput: 플레이어 입력 전송
+  - GameSnapshot: 게임 상태 스냅샷
+- **연결 관리**: 
+  - NetworkManager: 연결 상태 관리
+  - ServerHandler/ClientHandler: 메시지 송수신 처리
+  - ServerStatus: 서버 상태 (IDLE, WAITING, CONNECTED, IN_GAME)
+
+#### 6. Data 계층 (영속성)
+- **점수 저장**: InMemoryScoreRepository (메모리 기반)
+- **리더보드**: 
+  - InMemoryLeaderboardRepository: 메모리 기반
+  - PreferencesLeaderboardRepository: 파일 저장 (영구 보존)
+- **설정 저장**: PreferencesSettingRepository (settings.json 파일)
+- **데이터 모델**: ScoreEntity, LeaderboardEntry
+
+#### 7. Concurrent 계층 (동시성)
+- **게임 스레드**: GameThread (60 FPS 게임 루프)
+- **네트워크 스레드**: NetworkThread (비동기 메시지 송수신)
+- **이벤트 시스템**: GameEvent, GameEventListener (게임 이벤트 전파)
+- **네트워크 통계**: NetworkStats (Ping, 지연 시간 측정)
+
+#### 8. Infrastructure 계층
+- **팩토리**: GameModelFactory (게임 모델 생성, 난이도/모드 설정)
+
+#### 9. Util 계층
+- **키 매핑**: KeyMapper (키 바인딩 유틸리티)
+
+---
+
+## 게임 설명
+
+### 기본 게임 규칙
+
+- **보드**: 20줄 × 10칸 그리드
+- **블록**: 7종 테트로미노 (I, O, T, S, Z, J, L)
+- **목표**: 블록을 쌓아 가로줄을 완성하여 점수 획득
+- **게임 오버**: 블록을 더 이상 쌓을 수 없을 때
+
+### 블록 종류 (Tetromino)
+
+게임은 7가지 테트로미노 블록을 사용하며, 각 블록은 고유한 색상과 형태를 가집니다.
+
+| 블록 | 형태 | 색상 | 특징 |
+|------|------|------|------|
+| **I** | ████ | 하늘색 | 4칸 일자형, 4줄 클리어에 유리 |
+| **O** | ██<br>██ | 노란색 | 2×2 정사각형, 회전 불필요 |
+| **T** | ▀█▀ | 보라색 | T자형, 다양한 배치 가능 |
+| **S** | ▀██<br>██ | 초록색 | Z의 반대 형태 |
+| **Z** | ██▀<br>▀██ | 빨간색 | S의 반대 형태 |
+| **J** | █<br>███ | 파란색 | L의 반대 형태 |
+| **L** | ▀▀█<br>███ | 주황색 | J의 반대 형태 |
+
+### 블록 생성 알고리즘 (RWS)
+
+**Roulette Wheel Selection (RWS)** 알고리즘을 사용하여 가중치 기반 블록 생성을 구현합니다.
+
+- **기본 원리**: 각 블록에 가중치를 부여하고, 가중치에 비례하여 블록 선택
+- **난이도별 가중치 조정**:
+  - **Easy**: I-블록 가중치 +20% (초보자 지원)
+  - **Normal**: 모든 블록 동일 가중치
+  - **Hard**: I-블록 가중치 -20% (난이도 증가)
+- **구현 방식**: 누적 가중치 합 기반 무작위 인덱싱
+- **테스트**: 1,000회 이상 샘플링으로 분포 검증 (±5% 오차 허용)
+
+**참고 문헌**:
+- [Wikipedia - Fitness Proportionate Selection](https://en.wikipedia.org/wiki/Fitness_proportionate_selection)
+- Lipowski & Lipowska (2012): Roulette-wheel selection via stochastic acceptance
+
+### 점수 시스템
+
+- **하강 점수**: 블록이 1칸 내려갈 때마다 +1점 (자동/수동 모두 적용)
+- **라인 클리어**: 동시 삭제 줄 수에 따라 보너스
+  - 1줄: 100점
+  - 2줄: 300점
+  - 3줄: 500점
+  - 4줄: 800점 (테트리스)
+- **하드 드롭**: 즉시 낙하 시 낙하 거리만큼 추가 점수
+- **비활성 페널티**: 2초/5초 간격으로 입력이 없으면 -10점 감소
+- **아이템 모드**: DoubleScore 아이템 사용 시 10초간 모든 점수 2배
+
+### 조작 방법
+
+- **이동**: 좌/우 방향키
+- **회전**: 위 방향키 (시계방향 90도)
+- **소프트 드롭**: 아래 방향키 (빠른 하강)
+- **하드 드롭**: 스페이스바 (즉시 낙하)
+- **일시정지**: ESC 키
+
+---
+
+## 게임 모드
+
+### 1. 싱글 플레이 (Single Play)
+
+기본 테트리스 게임으로, 혼자서 블록을 쌓으며 높은 점수를 목표로 합니다.
+
+**주요 기능**
+- 3가지 난이도 선택 (Easy, Normal, Hard)
+- 일반 모드 / 아이템 모드 선택
+- 다음 블록 미리보기
+- 실시간 점수 표시
+- 스코어보드 기록
+
+### 2. 로컬 멀티플레이 (Local Multiplayer)
+
+같은 컴퓨터에서 2명이 동시에 플레이하는 대전 모드입니다.
+
+**주요 기능**
+- 화면 분할 (좌/우)
+- 독립적인 키보드 입력
+  - Player 1: WASD + Space
+  - Player 2: 방향키 + Enter
+- 공격 라인 전송 (2줄 이상 클리어 시)
+- 승패 판정 (상대방 게임오버 시 승리)
+
+### 3. P2P 네트워크 멀티플레이 (Network Multiplayer)
+
+인터넷을 통해 원격 플레이어와 1대1 대전을 진행합니다.
+
+**주요 기능**
+- 호스트/클라이언트 구조
+- IP 주소 입력으로 연결
+- 실시간 게임 상태 동기화
+- 공격 라인 전송
+- 네트워크 상태 표시 (Ping, 연결 상태)
+- 연결 끊김 감지 및 처리
+
+---
+
+## 게임 기능
+
+### 난이도 시스템
+
+게임의 어려움을 조절할 수 있는 3단계 난이도를 제공합니다.
+
+- **Easy (쉬움)**
+  - I-블록 출현 확률 +20%
+  - 블록 낙하 속도 -20%
+  - 초보자에게 적합
+
+- **Normal (보통)**
+  - 기본 설정
+  - 균형잡힌 난이도
+
+- **Hard (어려움)**
+  - I-블록 출현 확률 -20%
+  - 블록 낙하 속도 +20%
+  - 숙련자에게 적합
+
+### 아이템 모드
+
+10줄을 클리어할 때마다 랜덤 아이템이 등장하는 특수 모드입니다.
+
+**아이템 종류**
+
+1. **줄 삭제 (LineClear)**: "L" 표시, 해당 줄 즉시 삭제
+2. **무게추 (Weight)**: 4칸 너비, 즉시 하강하여 하단 블록 제거
+3. **점수 2배 (DoubleScore)**: "2X" 표시, 10초간 점수 2배
+4. **시간 감속 (TimeSlow)**: "T" 표시, 15초간 낙하 속도 감소
+5. **폭탄 (Bomb)**: "B" 표시, 3×3 영역 블록 파괴
+
+### 설정 (Settings)
+
+게임 환경을 사용자 취향에 맞게 조정할 수 있습니다.
+
+- **화면 크기**: Small / Medium / Large (3단계)
+- **키 바인딩**: 모든 키 커스터마이징 가능
+- **색맹 모드**: 색각 이상자를 위한 심볼/무늬 표시
+- **난이도 선택**: Easy / Normal / Hard
+- **스코어보드 초기화**: 모든 기록 삭제
+- **기본값 복원**: 모든 설정을 초기 상태로 복구
+
+설정은 자동으로 저장되며, 게임 종료 후에도 유지됩니다.
+
+### 스코어보드 (Scoreboard)
+
+최고 점수를 기록하고 순위를 확인할 수 있습니다.
+
+- **Top 10 표시**: 상위 10개 기록 표시
+- **모드/난이도 구분**: 각 모드별 별도 리더보드
+- **이름 저장**: Top 10 진입 시 이름 입력 가능
+- **하이라이트**: 방금 저장한 기록 강조 표시
+- **영구 저장**: 게임 종료 후에도 기록 유지
+
+---
+
+## 멀티플레이 기능
+
+### 로컬 멀티플레이 (Local Multiplayer)
+
+**연결 방법**
+1. 메인 메뉴에서 "로컬 멀티" 선택
+2. 난이도 및 모드 선택
+3. 게임 시작
+
+**게임 규칙**
+- 각 플레이어는 독립적인 보드에서 플레이
+- 2줄 이상 클리어 시 상대방에게 공격 라인 전송
+- 공격 라인 전송량
+  - 2줄: 1줄 전송
+  - 3줄: 2줄 전송
+  - 4줄: 4줄 전송
+- 한쪽이 게임오버되면 상대방 승리
+
+**화면 구성**
+- 좌측: Player 1 보드, 다음 블록, 점수
+- 우측: Player 2 보드, 다음 블록, 점수
+- 중앙: 구분선
+
+### P2P 네트워크 멀티플레이 (Network Multiplayer)
+
+**서버 (호스트) 역할**
+1. 메인 메뉴에서 "네트워크 멀티" → "서버" 선택
+2. 자동으로 서버 시작 및 IP 주소 표시
+3. 클라이언트 연결 대기
+4. 연결 성공 시 게임 시작
+
+**클라이언트 역할**
+1. 메인 메뉴에서 "네트워크 멀티" → "클라이언트" 선택
+2. 서버의 IP 주소 입력
+3. 연결 시도
+4. 연결 성공 시 게임 시작
+
+**네트워크 기능**
+- **실시간 동기화**: 양측 게임 상태 실시간 전송
+- **공격 라인 전송**: 로컬 멀티와 동일한 규칙
+- **Ping 표시**: 네트워크 지연 시간 실시간 표시
+  - 초록색: < 100ms (양호)
+  - 노란색: 100-200ms (주의)
+  - 빨간색: > 200ms (지연)
+- **연결 끊김 처리**: 5초간 응답 없으면 자동 종료
+- **최근 IP 저장**: 최대 5개의 접속 이력 저장 (recentIPs.json)
+
+### 네트워크 프로토콜 상세
+
+P2P 멀티플레이는 TCP 소켓 기반의 커스텀 프로토콜을 사용합니다.
+
+#### 메시지 타입 (MessageType)
+
+| 메시지 타입 | 방향 | 설명 | 페이로드 |
+|------------|------|------|----------|
+| **PLAYER_INPUT** | 양방향 | 플레이어 입력 전송 | PlayerInput (이동/회전/드롭) |
+| **ATTACK_LINES** | 양방향 | 공격 라인 전송 | AttackLine (줄 수, 패턴) |
+| **GAME_START** | 서버→클라이언트 | 게임 시작 신호 | - |
+| **GAME_END** | 양방향 | 게임 종료 및 승패 | winnerId, loserId |
+| **DISCONNECT** | 양방향 | 연결 종료 요청 | - |
+| **PING** | 클라이언트→서버 | 연결 상태 확인 | timestamp |
+| **PONG** | 서버→클라이언트 | Ping 응답 | timestamp |
+| **GAME_SNAPSHOT** | 양방향 | 게임 상태 동기화 | 보드 상태, 점수, 다음 블록 |
+| **ITEM_DATA** | 양방향 | 아이템 정보 전송 | 아이템 종류, 위치 |
+
+#### 연결 흐름
+
+```
+[서버]                          [클라이언트]
+   │                                │
+   │◄──────── TCP Connect ──────────│
+   │                                │
+   │────────── CONNECTED ───────────►│
+   │                                │
+   │◄────────── READY ──────────────│
+   │                                │
+   │──────── GAME_START ────────────►│
+   │                                │
+   │◄────── PLAYER_INPUT ───────────│
+   │──────── PLAYER_INPUT ──────────►│
+   │                                │
+   │◄────── ATTACK_LINES ───────────│
+   │──────── ATTACK_LINES ──────────►│
+   │                                │
+   │────────── GAME_END ────────────►│
+   │                                │
+   │──────── DISCONNECT ────────────►│
+   └────────────────────────────────┘
+```
+
+#### 하트비트 메커니즘
+
+- **Ping 주기**: 1초마다 클라이언트가 PING 메시지 전송
+- **Pong 응답**: 서버가 즉시 PONG으로 응답
+- **타임아웃**: 5초간 PONG 미수신 시 연결 끊김으로 판단
+- **Ping 계산**: RTT (Round-Trip Time) = PONG 수신 시간 - PING 전송 시간
+
+---
+
+## 기술 스택
+
+### 개발 환경
+
+- **언어**: Java 1.8+
+- **빌드 도구**: Gradle 9.1.0
+- **UI 프레임워크**: Java Swing
+- **네트워크**: Java Socket (TCP)
+- **데이터 직렬화**: JSON (org.json 또는 Gson)
+- **테스트**: JUnit 5
+- **버전 관리**: Git
+
+### 실행 환경
+
+- **운영체제**: Windows 10 이상 또는 macOS 10.14 이상
+- **최소 사양**: 
+  - CPU: 1.2GHz 이상
+  - RAM: 1GB 이상
+  - 저장 공간: 500MB 이상
+- **Java**: JRE 1.8 이상 필요
+
+### 주요 라이브러리
+
+- **Swing**: GUI 렌더링
+- **java.net**: 네트워크 통신
+- **java.util.prefs**: 설정/리더보드 저장
+- **java.util.concurrent**: 멀티스레딩
+
+---
+
+## 빌드 및 실행
+
+### 빌드 방법 (Windows PowerShell)
+
+```powershell
+# 클린 빌드
+./gradlew.bat clean
+./gradlew.bat build
+
+# 테스트 실행
 ./gradlew.bat test
 
-# 앱 실행(예시, 실제 엔트리 확인 필요)
+# 앱 실행
 ./gradlew.bat run
 ```
 
----
+### 배포 파일 생성
 
-## 스코어보드/리더보드 정책
-- 저장 형식: []
-- 난이도/모드 구분 표기: []
-- 하이라이트 정책(이름 입력 직후): 지원됨
+```powershell
+# 실행 가능한 JAR 파일 생성
+./gradlew.bat jar
 
----
+# 배포 패키지 생성 (실행 스크립트 포함)
+./gradlew.bat installDist
+```
 
-## 네트워크 정책
-- 프로토콜: `GameMessage`(PLAYER_INPUT, ATTACK_LINES, GAME_START, GAME_END, DISCONNECT 등)
-- 중도 이탈 처리: 본인 패배/상대 승리 → GAME_END 송신 후 DISCONNECT
-- Ping 표시/측정: 클라이언트/서버 측 모두 지원
+### 실행 환경
 
----
-
-## 프로젝트 관리
-- 이슈/PR/브랜치 전략: []
-- Trello/Jira 관리 현황: []
-- CI/CD 또는 자동화 스크립트: []
+- **운영체제**: Windows 10 이상 또는 macOS 10.14 이상
+- **최소 사양**: CPU 1.2GHz, RAM 1GB, 여유 공간 500MB
+- **Java**: JRE 1.8 이상 필요
 
 ---
 
-## 향후 작업 템플릿 (작성용 폼)
+## 테스트 및 품질
 
-아래 템플릿은 팀이 직접 채우는 용도로 비워두었습니다. 필요 시 항목을 자유롭게 추가/삭제하세요.
+### 테스트 커버리지
 
-### 기능 작업 항목
+- **목표**: 라인 커버리지 70% 이상
+- **단위 테스트**: 핵심 로직 검증 (블록 생성, 점수 계산, 충돌 감지)
+- **통합 테스트**: 멀티플레이 시나리오, 네트워크 통신
+- **테스트 프레임워크**: JUnit 5
 
-- 작업 제목: []
-- 관련 요구사항: [] (예: Req2-아이템 모드, Req3-네트워크 UX)
-- 목적/배경: []
-- 상세 범위: []
-- 변경 파일/모듈: []
-- 수용 기준(Acceptance Criteria): []
-- 위험/의존성: []
-- 담당자: []  마감일: []
+### 주요 테스트 항목
 
-### 테스트 계획
+#### 1. 블록 생성 테스트
+- **RWS 알고리즘 분포 검증**: 1,000회 이상 샘플링으로 ±5% 오차 허용
+- **난이도별 가중치 확인**: Easy/Normal/Hard에서 I-블록 출현 비율
 
-- 테스트 유형: [] (단위/통합/시나리오/UI)
-- 테스트 케이스 ID/설명: []
-- 기대 결과: []
-- 커버리지 영향: [] (라인/브랜치 등)
+#### 2. 점수 시스템 테스트
+- **하강 점수**: 블록 1칸당 +1점 검증
+- **라인 클리어**: 1~4줄 동시 삭제 시 점수 계산
+- **비활성 페널티**: 2초/5초 간격 -10점 감소 검증
+- **하드 드롭**: 낙하 거리만큼 점수 증가
 
-### 설계/명세 (필요 시)
+#### 3. 아이템 시스템 테스트
+- **스폰 타이밍**: 10줄마다 아이템 생성 검증
+- **아이템 효과**: 각 아이템(LineClear, Weight, DoubleScore, TimeSlow, Bomb) 동작 확인
+- **아이템 지속 시간**: 시간 제한 아이템(DoubleScore, TimeSlow) 만료 확인
 
-- 아키텍처 변경 요약: []
-- 인터페이스/프로토콜 변경: []
-- 데이터/상태 흐름: []
-- UI 변경 와이어프레임/모형: []
+#### 4. 멀티플레이 테스트
+- **공격 라인 계산**: 2줄→1줄, 3줄→2줄, 4줄→4줄 검증
+- **승패 판정**: 게임오버 시 상대방 승리 처리
+- **세션 관리**: 로컬/네트워크 세션 생성 및 정리
 
-### 배포/운영
+#### 5. 네트워크 테스트
+- **메시지 송수신**: 모든 MessageType 전송/수신 검증
+- **연결 끊김 처리**: 5초 타임아웃 검증
+- **Ping/Pong**: RTT 계산 정확도
 
-- 빌드/배포 절차: []
-- 설정/환경 변수: []
-- 롤백 계획: []
+### 코드 품질 관리
 
-### 완료 로그
-
-- 완료 일자: []
-- PR/커밋 링크: []
-- 검토자/승인: []
+- **책임 분리**: MVC 패턴, 계층별 역할 분리
+- **예외 처리**: 네트워크 오류, 파일 I/O 오류 처리
+- **로깅**: 게임 이벤트, 네트워크 상태 로깅
+- **코드 리뷰**: Pull Request 기반 코드 리뷰
 
 ---
 
-## 참고 문헌/링크
+## 개발 프로세스
 
-- Roulette Wheel Selection:
-  - <https://en.wikipedia.org/wiki/Fitness_proportionate_selection>
+### 버전 관리
+
+- **Git 브랜치 전략**:
+  - `main`: 안정 버전
+  - `develop`: 개발 진행 중인 브랜치
+  - `feature/*`: 기능 개발 브랜치
+  - `bugfix/*`: 버그 수정 브랜치
+  - `test-multi`: 멀티플레이 테스트 브랜치
+
+### 개발 단계
+
+1. **요구사항 1**: 기본 테트리스 게임 구현
+   - 싱글 플레이, 점수 시스템, 설정, 스코어보드
+   
+2. **요구사항 2**: 난이도 시스템 및 아이템 모드
+   - 3단계 난이도, RWS 알고리즘, 5종 아이템
+   
+3. **요구사항 3**: 멀티플레이 구현
+   - 로컬 멀티플레이, P2P 네트워크 멀티플레이
+
+### 협업 도구
+
+- **버전 관리**: GitHub
+- **프로젝트 관리**: Notion
+- **커뮤니케이션**: Discord, Notion 코멘트
+
+---
+
+## 참고 문헌
+
+- **Roulette Wheel Selection**: 
+  - [Wikipedia - Fitness Proportionate Selection](https://en.wikipedia.org/wiki/Fitness_proportionate_selection)
   - Lipowski, A., Lipowska, D.: Roulette-wheel selection via stochastic acceptance. Physica A, 2012
-- 팀 내부 문서: `요구사항/TeamProject_Req1.pdf`, `요구사항/TeamProject_Req3.pdf`, rws.pdf (e-class)
+- **Java Swing Documentation**: [Oracle Java Swing Tutorial](https://docs.oracle.com/javase/tutorial/uiswing/)
+- **Java Socket Programming**: [Oracle Networking Tutorial](https://docs.oracle.com/javase/tutorial/networking/)
